@@ -1158,18 +1158,40 @@ function stepPick(P){
     daily: "캐나다에서 원어민이 실제로 입으로 자주 쓰는 영어 표현 5개를 추천해 주세요. 2~3개는 프렌즈 같은 시트콤 속 친구끼리 편하게 주고받는 말투(리액션, 농담·놀리기, 감정, 약속·계획, 부탁·거절, 사과·고마움, 근황)로, 나머지 2~3개는 생활 속 실용 상황(직장, 은행, 전화 통화, 병원·약국, 관공서, 집주인·아파트 매니저, 쇼핑·환불, 식당, 교통)에서 그 자리에 맞게 자연스럽고 무난하게 쓰는 표현으로요. 드라마 대사를 그대로 인용하지 말고, 매번 상황이 겹치지 않게 골고루 골라 주세요. 단어 하나보다는 바로 쓸 수 있는 덩어리 표현으로요. ko에는 한국어 뜻을 짧게, tag에는 상황을 2~5글자(예: 친구 리액션, 은행, 병원, 전화).",
     celpip: "CELPIP Speaking에서 점수를 올려 주는 영어 표현 5개를 추천해 주세요. 조언하기(Task 1), 경험 말하기(Task 2), 장면·사진 묘사(Task 3), 예측하기(Task 4), 두 가지 비교하고 고르기(Task 5), 어려운 상황 대처(Task 6), 의견 말하고 근거 대기(Task 7) 중에서 골고루요. 단어 하나보다는 바로 입으로 쓸 수 있는 덩어리 표현으로요. ko에는 한국어 뜻을 짧게, tag에는 어울리는 Task를 짧게(예: Task 1 조언)."
   };
-  const askBtn = (label, kind) => {
-    const b = btn(label, "btn ghost small", async () => {
-      row.querySelectorAll("button").forEach(x => x.disabled = true); sug.textContent = ""; const m = busy(sug, "추천 고르는 중…");
-      const known = r.exprs.map(x => x.en).slice(0, 80).join(", ");
-      try {
-        const j = parseJ(await callClaude(SUGGEST[kind] + (known ? `\n이미 배운 표현은 빼 주세요: ${known}` : ""), SUGGEST_SCHEMA));
-        m.remove();
-        for (const x of (j.items || []).slice(0, 5)) sug.append(btn(`${x.tag ? `[${x.tag}] ` : ""}${x.en} · ${x.ko}`, "chipbtn", () => { inp.value = x.en; ko.value = x.ko; }));
-      } catch (e) { m.remove(); fail(sug, e); }
-      row.querySelectorAll("button").forEach(x => x.disabled = false);
-    });
-    return b;
+  // situations / tasks picked at random each time so every batch feels different
+  const POOL = {
+    daily: ["친구 리액션", "농담·놀리기", "감정 표현", "약속·계획", "부탁·거절", "사과·고마움", "근황 묻기", "직장 동료", "회의·업무", "은행", "전화 통화", "병원·약국", "관공서", "집주인·아파트", "쇼핑·환불", "식당·카페", "교통·운전", "이웃", "스몰토크·날씨", "운동·취미", "파티·모임", "문자·메신저"],
+    celpip: ["Task 1 조언", "Task 2 경험", "Task 3 장면 묘사", "Task 4 예측", "Task 5 비교·선택", "Task 6 어려운 상황", "Task 7 의견·근거", "Task 8 이상한 장면"]
+  };
+  r.seen = r.seen || { daily: [], celpip: [] }; r.known = r.known || [];
+  const norm = s => (s || "").toLowerCase().replace(/[^a-z0-9' ]/g, "").replace(/\s+/g, " ").trim();
+  const askBtn = (label, kind) => btn(label, "btn ghost small", () => suggest(kind));
+  const suggest = async kind => {
+    row.querySelectorAll("button").forEach(x => x.disabled = true); sug.textContent = ""; const m = busy(sug, "새 표현 고르는 중…");
+    const avoid = [...new Set([...r.known, ...r.exprs.map(x => x.en), ...r.seen.daily, ...r.seen.celpip])].slice(0, 250).join(" | ");
+    const picks = shuffle(POOL[kind]).slice(0, 3).join(", ");
+    const extra = `\n이번에는 특히 이 상황들에서 골라 주세요: ${picks}.` +
+      (avoid ? `\n아래 표현들은 이미 봤거나 아는 것이니 절대 다시 내지 말고, 뜻이나 쓰임이 비슷한 표현(같은 말을 살짝 바꾼 것, 같은 상황의 비슷한 리액션)도 빼 주세요. 완전히 새로운 표현으로요: ${avoid}` : "");
+    try {
+      const j = parseJ(await callClaude(SUGGEST[kind] + extra, SUGGEST_SCHEMA));
+      m.remove();
+      const have = new Set(avoid.split(" | ").map(norm));
+      const items = (j.items || []).filter(x => !have.has(norm(x.en))).slice(0, 5);
+      r.seen[kind] = [...items.map(x => x.en), ...r.seen[kind]].slice(0, 150); save();
+      if (!items.length) sug.append(el("p", "muted", "새 표현을 못 찾았어요. 한 번 더 눌러 주세요."));
+      for (const x of items) {
+        const line = el("div", "row"); line.style.width = "100%";
+        const pick = btn(`${x.tag ? `[${x.tag}] ` : ""}${x.en} · ${x.ko}`, "chipbtn", () => { inp.value = x.en; ko.value = x.ko; });
+        const kn = btn("알아요", "btn ghost small", () => {
+          if (!r.known.includes(x.en)) r.known.unshift(x.en); r.known = r.known.slice(0, 500); save();
+          line.remove();
+        });
+        line.append(pick, kn); sug.append(line);
+      }
+      if (items.length) sug.append(el("p", "muted", "표현을 누르면 위 칸에 들어가요. 이미 아는 건 '알아요'를 누르면 다시 안 나와요."));
+      sug.append(btn(kind === "daily" ? "🔄 다른 일상 표현 5개 더" : "🔄 다른 CELPIP 표현 5개 더", "btn ghost small", () => suggest(kind)));
+    } catch (e) { m.remove(); fail(sug, e); }
+    row.querySelectorAll("button").forEach(x => x.disabled = false);
   };
   const row = el("div", "row"); row.append(askBtn("일상 추천 5개", "daily"), askBtn("CELPIP 추천 5개", "celpip"));
   const ask = row;
